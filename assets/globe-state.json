@@ -1,6 +1,6 @@
 {
-  "count": 101,
-  "repos": 20,
+  "count": 102,
+  "repos": 21,
   "projects": [
     "bd-citation-checker",
     "fotonido",
@@ -13,5 +13,5 @@
   ],
   "previous": 101,
   "new_projects": [],
-  "updated": "2026-12-30T13:48:51Z"
+  "updated": "2026-12-30T20:50:10Z"
 }
