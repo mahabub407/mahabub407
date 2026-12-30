@@ -34,8 +34,8 @@ jobs:
             echo "Nothing new to commit"
             exit 0
           fi
-          count=$(python3 -c "import json; print(json.load(open('assets/globe-state.json'))['count'])")
+          summary=$(python3 -c "import json; s = json.load(open('assets/globe-state.json')); print(f\"{s['count']} merged pull requests, {len(s['projects'])} projects\")")
           git -c user.name="mahabub407" \
               -c user.email="190823923+mahabub407@users.noreply.github.com" \
-              commit -m "Add new points: ${count} merged pull requests"
+              commit -m "Update globe: ${summary}"
           git push
