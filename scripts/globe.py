@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Draw assets/globe.svg: a turning globe with one point of light for each pull request
-merged into someone else's repository, and my six projects as the gold points.
+merged into someone else's repository, and my own public projects as the gold points.
 
 Run by .github/workflows/globe.yml. Uses only the Python standard library.
-The picture is only redrawn when the merged count goes up. If GitHub search fails,
-gives an incomplete result or a lower count, the last picture is kept.
-Each point keeps its place on the globe when new ones are added.
+The picture is only redrawn when the merged count goes up or my list of projects
+changes. If GitHub fails, gives an incomplete answer or a lower count, the last
+picture is kept. Each point keeps its place on the globe when new ones are added,
+and new merges and new projects flare up once when the page is opened.
 """
 import argparse, json, math, os, random, sys, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 USER = "mahabub407"
 SANS = "-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif"
-PROJECTS = ["fotonido", "mcp-saidso", "mcp-anyclient", "mcp-doorcheck", "mcp-deepfreeze", "bd-citation-checker"]
+MAX_NEW_HIGHLIGHTS = 30
 N_SAMPLES = 48
 
 # ---------------------------------------------------------------- GitHub search
@@ -37,6 +38,33 @@ def fetch_merged(token):
             break
         page += 1
     return total, len(repos)
+
+def _get(url, token):
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json",
+                                               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "profile-globe"})
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r)
+
+def fetch_projects(token):
+    """My own public repos, oldest first, leaving out forks, archived repos and this profile repo.
+    Uses the public list of my repos, so private repos are never read."""
+    names, page = [], 1
+    while True:
+        data = _get(f"https://api.github.com/users/{USER}/repos?" + urllib.parse.urlencode(
+            {"type": "owner", "sort": "created", "direction": "asc", "per_page": 100, "page": page}), token)
+        if not isinstance(data, list):
+            raise RuntimeError("GitHub gave an unexpected answer for the list of repositories")
+        for r in data:
+            if (r.get("private") or r.get("fork") or r.get("archived") or r.get("visibility", "public") != "public"
+                    or r["owner"]["login"].lower() != USER or r["name"].lower() == USER):
+                continue
+            names.append(r["name"])
+        if len(data) < 100:
+            return names
+        page += 1
+
 
 # ---------------------------------------------------------------- animation model
 TKEYS = ("tx", "ty", "sx", "sy", "ky", "rot")
@@ -89,16 +117,17 @@ def css(p):
 class Scene:
     def __init__(self, w, h, label):
         self.w, self.h, self.label, self.items = w, h, label, []
-    def add(self, markup, anim=None):
-        self.items.append((markup, anim))
+    def add(self, markup, anim=None, flare=None):
+        self.items.append((markup, anim, flare))
     def _svg(self, body, style=""):
         return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{self.w}" height="{self.h}" '
                 f'viewBox="0 0 {self.w} {self.h}" role="img" aria-label="{self.label}">{style}{"".join(body)}</svg>\n')
+    @staticmethod
+    def _rest(an):
+        return an.at(an.rest_t if an.rest_t is not None else 0)
     def animated(self):
         kfs, cls, rules, body = {}, {}, [], []
-        for markup, an in self.items:
-            if an is None:
-                body.append(markup.replace("{A}", "")); continue
+        def klass(an):
             text = "".join(f"{pct*100:.3g}%{{{css(p)}}}" for pct, p in an.kf)
             if text not in kfs:
                 kfs[text] = f"k{len(kfs)+1}"; rules.append(f"@keyframes {kfs[text]}{{{text}}}")
@@ -107,16 +136,19 @@ class Scene:
                 cls[key] = f"a{len(cls)+1}"
                 rules.append(f".{cls[key]}{{animation:{key[0]} {an.dur}s linear {key[2]}s "
                              f"{'infinite' if an.loop else 1} both}}")
-            rest = an.at(an.rest_t if an.rest_t is not None else 0)
-            body.append(markup.replace("{A}", f'class="an {cls[key]}" ' + attrs(rest)))
+            return f'class="an {cls[key]}" ' + attrs(self._rest(an))
+        for markup, an, fl in self.items:
+            m = markup.replace("{A}", klass(an) if an else "")
+            body.append(m.replace("{B}", klass(fl) if fl else ""))
         style = ("<style>.an{transform-box:view-box;transform-origin:0 0}" + "".join(rules) +
                  "@media (prefers-reduced-motion:reduce){.an{animation:none!important}}</style>")
         return self._svg(body, style)
     def frame(self, t):
-        return self._svg([m.replace("{A}", "" if a is None else attrs(a.at(t))) for m, a in self.items])
+        return self._svg([m.replace("{A}", attrs(a.at(t)) if a else "").replace("{B}", attrs(f.at(t)) if f else "")
+                          for m, a, f in self.items])
     def still(self):
-        return self._svg([m.replace("{A}", "" if a is None else attrs(a.at(a.rest_t if a.rest_t is not None else 0)))
-                          for m, a in self.items])
+        return self._svg([m.replace("{A}", attrs(self._rest(a)) if a else "").replace("{B}", attrs(self._rest(f)) if f else "")
+                          for m, a, f in self.items])
 
 # ---------------------------------------------------------------- the globe
 def line(x, y, s, size=15, fill="#aab5d3", w=400):
@@ -127,11 +159,12 @@ def panel(W, H):
     return (f'<rect x="0.5" y="0.5" width="{W-1}" height="{H-1}" rx="18" fill="#070b18" stroke="#1b2442"/>')
 
 # ------------------------------------------------------------------ 1. globe of merged pull requests
-def globe(count=101, repos=20, period=16.0):
+def globe(count, repos, projects, new_from=None, new_projects=(), period=16.0):
     W, H = 900, 520
     cx, cy, R, tau = 450, 236, 170, math.radians(22)
     s = Scene(W, H, f"Mahabub Hossain. A turning globe made of {count} points of light, one for each pull request "
-                    f"merged into {repos} other projects; the six brighter gold points are his own projects.")
+                    f"merged into {repos} other projects. The {len(projects)} brighter gold points are my own projects: "
+                    + ", ".join(projects) + ".")
     s.add(panel(W, H))
     s.add(f'<circle cx="{cx}" cy="{cy}" r="{R+60}" fill="#0d1733" opacity="0.35"/>')
     s.add(f'<circle cx="{cx}" cy="{cy}" r="{R+28}" fill="#0f1c3d" opacity="0.35"/>')
@@ -173,30 +206,39 @@ def globe(count=101, repos=20, period=16.0):
         if (lat, big) not in cache: cache[(lat, big)] = track(lat, big)
         return cache[(lat, big)]
     pts = []
-    for i in range(count):
+    first_new = count if new_from is None else max(new_from, count - MAX_NEW_HIGHLIGHTS)
+    for i in range(count):  # each point's place depends only on its own number, so old points never move
         rnd = random.Random(f"{USER}-pr-{i}")
         lat = rnd.choices(bands, weights)[0]
-        pts.append((lat, rnd.uniform(0, 1), False))
-    for j, name in enumerate(PROJECTS):
+        pts.append((lat, rnd.uniform(0, 1), False, i >= first_new))
+    for name in projects:  # each project's place depends only on its name
         rnd = random.Random(f"{USER}-project-{name}")
-        pts.append((rnd.choice(bands[2:-2]), j / len(PROJECTS) + rnd.uniform(0, 0.08), True))
-    back, front = [], []
-    for lat, phase, big in pts:
+        pts.append((rnd.choice(bands[2:-2]), rnd.uniform(0, 1), True, name in new_projects))
+    back, front, k = [], [], 0
+    for lat, phase, big, new in pts:
         fk, bk = kf(lat, big)
         delay = -phase * period
         col = "#ffcf6e" if big else "#b9ccff"
         glow = '<circle r="6" fill="#ffcf6e" opacity="0.35"/>' if big else ""
-        dot = f'<g {{A}}>{glow}<circle r="2.6" fill="{col}"/></g>'
-        back.append((dot, Anim(bk, period, delay)))
-        front.append((dot, Anim(fk, period, delay)))
+        flare = None
+        if new:  # a ring that grows and fades once, a short while after the page opens
+            flare = Anim([(0, {"o": 0, "sx": 0.3, "sy": 0.3}), (0.3, {"o": 1, "sx": 1.2, "sy": 1.2}),
+                          (1, {"o": 0, "sx": 2.6, "sy": 2.6})], 2.2, 1.5 + 0.35 * k, loop=False)
+            k += 1
+            ring_el = '<circle {B} r="10" fill="none" stroke="#ffcf6e" stroke-width="2"/>'
+        else:
+            ring_el = ""
+        dot = f'<g {{A}}>{glow}<circle r="2.6" fill="{col}"/>{ring_el}</g>'
+        back.append((dot, Anim(bk, period, delay), flare))
+        front.append((dot, Anim(fk, period, delay), flare))
     for lat in bands[::2]: s.add(ring(lat, False))
-    for m, a in back: s.add(m, a)
+    for m, a, f in back: s.add(m, a, f)
     s.add(f'<circle cx="{cx}" cy="{cy}" r="{R}" fill="#0a1430" opacity="0.72"/>')
     s.add(f'<circle cx="{cx}" cy="{cy}" r="{R}" fill="none" stroke="#3a5aa8" stroke-width="1.2" opacity="0.6"/>')
     for lat in bands[::2]: s.add(ring(lat, True))
-    for m, a in front: s.add(m, a)
+    for m, a, f in front: s.add(m, a, f)
     s.add(line(cx, 468, "Mahabub Hossain", 24, "#eef2ff", 700))
-    s.add(line(cx, 496, f"{count} pull requests merged into {repos} projects · my own six in gold", 14))
+    s.add(line(cx, 496, f"{count} pull requests merged into {repos} projects · my own {len(projects)} in gold", 14))
     return s
 
 
@@ -205,39 +247,52 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="assets/globe.svg")
     ap.add_argument("--state", default="assets/globe-state.json")
-    ap.add_argument("--count", type=int, help="use this count instead of asking GitHub (for testing)")
-    ap.add_argument("--repos", type=int, help="with --count: number of projects")
+    ap.add_argument("--count", type=int, help="testing: use this merged count instead of asking GitHub")
+    ap.add_argument("--repos", type=int, help="testing: with --count, the number of projects merged into")
+    ap.add_argument("--projects", help="testing: comma-separated project names instead of asking GitHub")
     a = ap.parse_args()
 
     state = {}
     if os.path.exists(a.state):
         with open(a.state) as f:
             state = json.load(f)
-    if a.count is not None:
-        count, repos = a.count, a.repos or state.get("repos", 0)
-    else:
-        try:
-            count, repos = fetch_merged(os.environ.get("GITHUB_TOKEN"))
-        except Exception as e:  # network error, rate limit, incomplete result: keep the last picture
-            print(f"Kept the last picture: GitHub search failed ({e})")
-            return 0
-    last = state.get("count")
+    token = os.environ.get("GITHUB_TOKEN")
+    try:
+        if a.count is not None:
+            count, repos = a.count, a.repos or state.get("repos", 0)
+        else:
+            count, repos = fetch_merged(token)
+        projects = a.projects.split(",") if a.projects is not None else fetch_projects(token)
+    except Exception as e:  # network error, rate limit, incomplete answer: keep the last picture
+        print(f"Kept the last picture: GitHub didn't answer in full ({e})")
+        return 0
+    projects = [p for p in projects if p]
+    last, last_projects = state.get("count"), state.get("projects")
+    if not projects and last_projects:
+        print("Kept the last picture: GitHub listed none of my projects, which looks like a bad answer")
+        return 0
     if last is not None and count < last:
         print(f"Kept the last picture: search gave {count}, lower than the last good count {last}")
         return 0
-    if last is not None and count == last and os.path.exists(a.out):
-        print(f"No change: still {count} merged pull requests")
+    if count == last and projects == last_projects and os.path.exists(a.out):
+        print(f"No change: still {count} merged pull requests and {len(projects)} projects")
         return 0
-    repos = max(repos, state.get("repos", 0)) if last is not None else repos
-    svg = globe(count, repos).animated()
+    if last is not None:
+        repos = max(repos, state.get("repos", 0))
+    new_from = last if last is not None and count > last else None
+    new_projects = [p for p in projects if p not in last_projects] if last_projects is not None else []
+    svg = globe(count, repos, projects, new_from, new_projects).animated()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     with open(a.out, "w") as f:
         f.write(svg)
     with open(a.state, "w") as f:
-        json.dump({"count": count, "repos": repos, "previous": last,
+        json.dump({"count": count, "repos": repos, "projects": projects, "previous": last,
+                   "new_projects": new_projects,
                    "updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}, f, indent=2)
         f.write("\n")
-    print(f"Drew {count} points ({repos} projects); last count was {last}")
+    gone = [p for p in (last_projects or []) if p not in projects]
+    print(f"Drew {count} points ({repos} projects merged into) and {len(projects)} projects of my own; "
+          f"last count was {last}; new projects: {new_projects or 'none'}; removed: {gone or 'none'}")
     return 0
 
 if __name__ == "__main__":

@@ -1,10 +1,11 @@
 name: Update globe
 
 # Adds a point of light to assets/globe.svg for each new pull request of mine
-# merged into someone else's repository. Commits only when the count goes up.
+# merged into someone else's repository, and a gold point for each public project
+# of mine. Commits only when the merged count or my list of projects changes.
 on:
   schedule:
-    - cron: "23 */3 * * *"   # every 3 hours
+    - cron: "23 * * * *"   # every hour
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Redraw the globe if the merged count changed
+      - name: Redraw the globe if the merged count or my projects changed
         run: python3 scripts/globe.py
         env:
           GITHUB_TOKEN: ${{ github.token }}
