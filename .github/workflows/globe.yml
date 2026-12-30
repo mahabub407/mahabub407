@@ -1,0 +1,40 @@
+name: Update globe
+
+# Adds a point of light to assets/globe.svg for each new pull request of mine
+# merged into someone else's repository. Commits only when the count goes up.
+on:
+  schedule:
+    - cron: "23 */3 * * *"   # every 3 hours
+  workflow_dispatch:
+
+permissions:
+  contents: write   # only to commit the redrawn picture
+
+concurrency:
+  group: globe
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Redraw the globe if the merged count changed
+        run: python3 scripts/globe.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Commit the new picture
+        run: |
+          git add assets/globe.svg assets/globe-state.json
+          if git diff --cached --quiet; then
+            echo "Nothing new to commit"
+            exit 0
+          fi
+          count=$(python3 -c "import json; print(json.load(open('assets/globe-state.json'))['count'])")
+          git -c user.name="mahabub407" \
+              -c user.email="190823923+mahabub407@users.noreply.github.com" \
+              commit -m "Add new points: ${count} merged pull requests"
+          git push
