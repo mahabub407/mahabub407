@@ -1,6 +1,17 @@
 {
   "count": 101,
   "repos": 20,
-  "previous": null,
-  "updated": "2026-12-30T13:38:04Z"
+  "projects": [
+    "bd-citation-checker",
+    "fotonido",
+    "mcp-deepfreeze",
+    "mcp-doorcheck",
+    "mcp-anyclient",
+    "mcp-saidso",
+    "mcp-keylocker",
+    "mcp-nightcheck"
+  ],
+  "previous": 101,
+  "new_projects": [],
+  "updated": "2026-12-30T13:48:51Z"
 }
