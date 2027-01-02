@@ -1,5 +1,5 @@
 {
-  "count": 104,
+  "count": 105,
   "repos": 22,
   "projects": [
     "bd-citation-checker",
@@ -11,7 +11,7 @@
     "mcp-keylocker",
     "mcp-nightcheck"
   ],
-  "previous": 103,
+  "previous": 104,
   "new_projects": [],
-  "updated": "2027-01-01T15:56:35Z"
+  "updated": "2027-01-02T17:28:18Z"
 }
